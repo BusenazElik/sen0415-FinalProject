@@ -47,3 +47,27 @@ export function extractSeries(frames: DataFrame[]): Series[] {
 
   return result;
 }
+
+/**
+ * Returns the index of the point whose time is closest to t (binary search).
+ * Points must be sorted by time (Grafana time series are). Returns -1 if empty.
+ */
+export function nearestIndex(points: Point[], t: number): number {
+  if (points.length === 0) {
+    return -1;
+  }
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].t < t) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  if (lo > 0 && Math.abs(points[lo - 1].t - t) <= Math.abs(points[lo].t - t)) {
+    return lo - 1;
+  }
+  return lo;
+}

@@ -3,26 +3,40 @@
  * Grafana Panel Plugin: busenazelik-anomaly-panel
  * Developed by Busenaz Elik (2100005914), Fall 2026
  */
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { dateTimeFormat, GrafanaTheme2, PanelProps } from '@grafana/data';
 import { SimpleOptions } from 'types';
 import { css, cx } from '@emotion/css';
 import { useStyles2, useTheme2 } from '@grafana/ui';
 import { PanelDataErrorView } from '@grafana/runtime';
-import { extractSeries } from '../utils/series';
+import { extractSeries, nearestIndex, Point } from '../utils/series';
 
 interface Props extends PanelProps<SimpleOptions> {}
 
 export const DEVELOPER_CREDIT = 'Developed by Busenaz Elik (2100005914) · SEN0415 Fall 2026';
 
 const PADDING = { top: 32, right: 16, bottom: 28, left: 56 };
-const TICK_COUNT = 5;
+const LEGEND_HEIGHT = 26;
+const TOOLTIP_WIDTH = 210;
+
+interface ColoredSeries {
+  name: string;
+  color: string;
+  points: Point[];
+}
+
+interface HoverRow {
+  name: string;
+  color: string;
+  value: number;
+}
 
 const getStyles = (theme: GrafanaTheme2) => {
   return {
     wrapper: css`
       font-family: ${theme.typography.fontFamily};
       position: relative;
+      overflow: hidden;
     `,
     svg: css`
       position: absolute;
@@ -35,6 +49,9 @@ const getStyles = (theme: GrafanaTheme2) => {
       top: 4px;
       right: 8px;
       z-index: 1;
+      max-width: calc(100% - 16px);
+      overflow: hidden;
+      text-overflow: ellipsis;
       font-size: ${theme.typography.bodySmall.fontSize};
       color: ${theme.colors.text.secondary};
       background: ${theme.colors.background.secondary};
@@ -57,6 +74,79 @@ const getStyles = (theme: GrafanaTheme2) => {
       font-size: ${theme.typography.bodySmall.fontSize};
       color: ${theme.colors.text.secondary};
     `,
+    hoverLine: css`
+      stroke: ${theme.colors.text.secondary};
+      stroke-dasharray: 3 3;
+      pointer-events: none;
+    `,
+    legend: css`
+      position: absolute;
+      left: ${PADDING.left}px;
+      right: 8px;
+      bottom: 0;
+      height: ${LEGEND_HEIGHT}px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      overflow-x: auto;
+      white-space: nowrap;
+      font-size: ${theme.typography.bodySmall.fontSize};
+    `,
+    legendItem: css`
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
+      color: ${theme.colors.text.primary};
+      &:hover {
+        color: ${theme.colors.text.maxContrast};
+      }
+    `,
+    legendItemHidden: css`
+      opacity: 0.4;
+      text-decoration: line-through;
+    `,
+    swatch: css`
+      display: inline-block;
+      width: 12px;
+      height: 3px;
+      border-radius: 2px;
+      flex-shrink: 0;
+    `,
+    tooltip: css`
+      position: absolute;
+      z-index: 2;
+      pointer-events: none;
+      width: ${TOOLTIP_WIDTH}px;
+      padding: 6px 8px;
+      background: ${theme.colors.background.primary};
+      border: 1px solid ${theme.colors.border.medium};
+      border-radius: ${theme.shape.radius.default};
+      box-shadow: ${theme.shadows.z2};
+      font-size: ${theme.typography.bodySmall.fontSize};
+    `,
+    tooltipTime: css`
+      color: ${theme.colors.text.secondary};
+      margin-bottom: 4px;
+    `,
+    tooltipRow: css`
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    `,
+    tooltipName: css`
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    `,
   };
 };
 
@@ -71,10 +161,21 @@ function formatValue(v: number, range: number): string {
   return v.toFixed(decimals);
 }
 
-export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fieldConfig, id, timeRange, timeZone }) => {
+export const SimplePanel: React.FC<Props> = ({
+  options,
+  data,
+  width,
+  height,
+  fieldConfig,
+  id,
+  timeRange,
+  timeZone,
+}) => {
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
   const series = useMemo(() => extractSeries(data.series), [data.series]);
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const [hoverX, setHoverX] = useState<number | null>(null);
 
   const sizeClass = css`
     width: ${width}px;
@@ -90,17 +191,42 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     );
   }
 
-  // X axis follows the dashboard time range, Y axis follows the data.
+  // ---- Colors and visibility --------------------------------------------
+  const palette = theme.visualization.palette;
+  const colored: ColoredSeries[] = series.map((s, i) => ({
+    ...s,
+    color: theme.visualization.getColorByName(palette[i % palette.length]),
+  }));
+  const visible = colored.filter((s) => !hidden.has(s.name));
+
+  const toggleSeries = (name: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) {
+        next.delete(name);
+      } else {
+        next.add(name);
+      }
+      return next;
+    });
+  };
+
+  // ---- Scales -------------------------------------------------------------
+  const chartHeight = options.showLegend ? height - LEGEND_HEIGHT : height;
   const tMin = timeRange.from.valueOf();
   const tMax = timeRange.to.valueOf();
 
   let vMin = Infinity;
   let vMax = -Infinity;
-  for (const s of series) {
+  for (const s of visible.length > 0 ? visible : colored) {
     for (const p of s.points) {
       vMin = Math.min(vMin, p.v);
       vMax = Math.max(vMax, p.v);
     }
+  }
+  if (options.showThreshold) {
+    vMin = Math.min(vMin, options.thresholdValue);
+    vMax = Math.max(vMax, options.thresholdValue);
   }
   if (vMin === vMax) {
     vMin -= 1;
@@ -111,14 +237,80 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
   vMax += vPad;
 
   const innerW = Math.max(width - PADDING.left - PADDING.right, 1);
-  const innerH = Math.max(height - PADDING.top - PADDING.bottom, 1);
+  const innerH = Math.max(chartHeight - PADDING.top - PADDING.bottom, 1);
+  const bottomY = PADDING.top + innerH;
   const x = (t: number) => PADDING.left + ((t - tMin) / (tMax - tMin || 1)) * innerW;
-  const y = (v: number) => PADDING.top + innerH - ((v - vMin) / (vMax - vMin)) * innerH;
+  const y = (v: number) => bottomY - ((v - vMin) / (vMax - vMin)) * innerH;
 
-  const ticks = Array.from({ length: TICK_COUNT }, (_, i) => i / (TICK_COUNT - 1));
+  // Responsive: fewer ticks on narrow / short panels
+  const xTickCount = width < 400 ? 3 : 5;
+  const yTickCount = chartHeight < 180 ? 3 : 5;
+  const ticksX = Array.from({ length: xTickCount }, (_, i) => i / (xTickCount - 1));
+  const ticksY = Array.from({ length: yTickCount }, (_, i) => i / (yTickCount - 1));
   const timeFormat = tMax - tMin > 24 * 60 * 60 * 1000 ? 'MM/DD HH:mm' : 'HH:mm';
-  const palette = theme.visualization.palette;
   const clipId = `anomaly-clip-${id}`;
+
+  // ---- Hover --------------------------------------------------------------
+  let hover: { x: number; t: number; rows: HoverRow[] } | null = null;
+  if (options.showTooltip && hoverX !== null && visible.length > 0) {
+    const tAtMouse = tMin + ((hoverX - PADDING.left) / innerW) * (tMax - tMin);
+    const rows: HoverRow[] = [];
+    let snapT = tAtMouse;
+    visible.forEach((s, k) => {
+      const idx = nearestIndex(s.points, tAtMouse);
+      if (idx >= 0) {
+        const p = s.points[idx];
+        if (k === 0) {
+          snapT = p.t;
+        }
+        rows.push({ name: s.name, color: s.color, value: p.v });
+      }
+    });
+    hover = { x: x(snapT), t: snapT, rows };
+  }
+  const tooltipLeft =
+    hover && hover.x + 12 + TOOLTIP_WIDTH > width ? Math.max(hover.x - 12 - TOOLTIP_WIDTH, 0) : (hover?.x ?? 0) + 12;
+
+  const onMouseMove = (e: React.MouseEvent<SVGRectElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const mx = e.clientX - r.left + PADDING.left;
+    setHoverX(Math.min(Math.max(mx, PADDING.left), PADDING.left + innerW));
+  };
+
+  // ---- Drawing helpers ----------------------------------------------------
+  const linePath = (points: Point[]) =>
+    points.map((p, j) => `${j === 0 ? 'M' : 'L'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+
+  const renderSeries = (s: ColoredSeries) => {
+    if (options.drawMode === 'points') {
+      const r = Math.max(options.lineWidth, 1.5);
+      return (
+        <g key={s.name}>
+          {s.points.map((p, j) => (
+            <circle key={j} cx={x(p.t)} cy={y(p.v)} r={r} fill={s.color} />
+          ))}
+        </g>
+      );
+    }
+    const d = linePath(s.points);
+    const first = s.points[0];
+    const last = s.points[s.points.length - 1];
+    return (
+      <g key={s.name}>
+        {options.drawMode === 'area' && (
+          <path
+            d={`${d} L${x(last.t).toFixed(1)},${bottomY} L${x(first.t).toFixed(1)},${bottomY} Z`}
+            fill={s.color}
+            fillOpacity={0.15}
+            stroke="none"
+          />
+        )}
+        <path d={d} fill="none" stroke={s.color} strokeWidth={options.lineWidth} />
+      </g>
+    );
+  };
+
+  const thresholdColor = theme.visualization.getColorByName(options.thresholdColor);
 
   return (
     <div className={cx(styles.wrapper, sizeClass)}>
@@ -129,15 +321,15 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
         </div>
       )}
 
-      <svg className={styles.svg} width={width} height={height} data-testid="anomaly-chart">
+      <svg className={styles.svg} width={width} height={chartHeight} data-testid="anomaly-chart">
         <defs>
           <clipPath id={clipId}>
             <rect x={PADDING.left} y={PADDING.top} width={innerW} height={innerH} />
           </clipPath>
         </defs>
 
-        {/* Y grid lines + labels */}
-        {ticks.map((f) => {
+        {/* Y grid + labels */}
+        {ticksY.map((f) => {
           const v = vMin + f * (vMax - vMin);
           const yy = y(v);
           return (
@@ -151,27 +343,112 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
         })}
 
         {/* X labels */}
-        {ticks.map((f) => {
+        {ticksX.map((f) => {
           const t = tMin + f * (tMax - tMin);
           const anchor = f === 0 ? 'start' : f === 1 ? 'end' : 'middle';
           return (
-            <text key={`x-${f}`} className={styles.axisText} x={x(t)} y={height - 8} textAnchor={anchor}>
+            <text key={`x-${f}`} className={styles.axisText} x={x(t)} y={chartHeight - 8} textAnchor={anchor}>
               {dateTimeFormat(t, { format: timeFormat, timeZone })}
             </text>
           );
         })}
 
-        {/* Series lines */}
-        <g clipPath={`url(#${clipId})`}>
-          {series.map((s, i) => {
-            const d = s.points
-              .map((p, j) => `${j === 0 ? 'M' : 'L'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`)
-              .join(' ');
-            const color = theme.visualization.getColorByName(palette[i % palette.length]);
-            return <path key={`${s.name}-${i}`} d={d} fill="none" stroke={color} strokeWidth={1.5} />;
-          })}
-        </g>
+        {/* Series */}
+        <g clipPath={`url(#${clipId})`}>{visible.map(renderSeries)}</g>
+
+        {/* Threshold line */}
+        {options.showThreshold && (
+          <g data-testid="threshold-line">
+            <line
+              x1={PADDING.left}
+              x2={PADDING.left + innerW}
+              y1={y(options.thresholdValue)}
+              y2={y(options.thresholdValue)}
+              stroke={thresholdColor}
+              strokeWidth={1.5}
+              strokeDasharray="6 4"
+            />
+            <text
+              x={PADDING.left + innerW - 4}
+              y={y(options.thresholdValue) - 4}
+              textAnchor="end"
+              fill={thresholdColor}
+              fontSize={11}
+            >
+              {options.thresholdValue}
+            </text>
+          </g>
+        )}
+
+        {/* Hover crosshair */}
+        {hover && (
+          <g>
+            <line className={styles.hoverLine} x1={hover.x} x2={hover.x} y1={PADDING.top} y2={bottomY} />
+            {hover.rows.map((r) => (
+              <circle
+                key={r.name}
+                cx={hover!.x}
+                cy={y(r.value)}
+                r={4}
+                fill={r.color}
+                stroke={theme.colors.background.primary}
+                strokeWidth={1.5}
+                pointerEvents="none"
+              />
+            ))}
+          </g>
+        )}
+
+        {/* Transparent layer that captures mouse events */}
+        <rect
+          x={PADDING.left}
+          y={PADDING.top}
+          width={innerW}
+          height={innerH}
+          fill="transparent"
+          style={{ pointerEvents: 'all' }}
+          onMouseMove={onMouseMove}
+          onMouseLeave={() => setHoverX(null)}
+          data-testid="hover-overlay"
+        />
       </svg>
+
+      {hover && hover.rows.length > 0 && (
+        <div className={styles.tooltip} style={{ left: tooltipLeft, top: PADDING.top }} data-testid="anomaly-tooltip">
+          <div className={styles.tooltipTime}>
+            {dateTimeFormat(hover.t, { format: 'YYYY-MM-DD HH:mm:ss', timeZone })}
+          </div>
+          {hover.rows.map((r) => (
+            <div key={r.name} className={styles.tooltipRow}>
+              <span className={styles.tooltipName}>
+                <span className={styles.swatch} style={{ background: r.color }} />
+                {r.name}
+              </span>
+              <strong>{r.value.toFixed(2)}</strong>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {options.showLegend && (
+        <div className={styles.legend} data-testid="anomaly-legend">
+          {colored.map((s) => {
+            const isHidden = hidden.has(s.name);
+            return (
+              <button
+                type="button"
+                key={s.name}
+                className={cx(styles.legendItem, isHidden && styles.legendItemHidden)}
+                onClick={() => toggleSeries(s.name)}
+                title={isHidden ? 'Click to show' : 'Click to hide'}
+              >
+                <span className={styles.swatch} style={{ background: s.color }} />
+                {s.name}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

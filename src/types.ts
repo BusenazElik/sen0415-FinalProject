@@ -1,7 +1,16 @@
-type SeriesSize = 'sm' | 'md' | 'lg';
+/**
+ * SEN0415 Advanced Web Programming - Final Project
+ * Developed by Busenaz Elik (2100005914), Fall 2026
+ */
+export type DrawMode = 'line' | 'points' | 'area';
 
 export interface SimpleOptions {
-  text: string;
+  drawMode: DrawMode;
+  lineWidth: number;
+  showLegend: boolean;
+  showTooltip: boolean;
   showSeriesCount: boolean;
-  seriesCountSize: SeriesSize;
+  showThreshold: boolean;
+  thresholdValue: number;
+  thresholdColor: string;
 }
