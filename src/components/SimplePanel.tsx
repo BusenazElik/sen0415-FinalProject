@@ -10,6 +10,8 @@ import { css, cx } from '@emotion/css';
 import { useStyles2, useTheme2 } from '@grafana/ui';
 import { PanelDataErrorView } from '@grafana/runtime';
 import { extractSeries, nearestIndex, Point } from '../utils/series';
+import { useAnomalyDetection, SeriesDetection } from '../ai/useAnomalyDetection';
+import { countFlags, jaccard } from '../ai/detectors';
 
 interface Props extends PanelProps<SimpleOptions> {}
 
@@ -17,7 +19,7 @@ export const DEVELOPER_CREDIT = 'Developed by Busenaz Elik (2100005914) · SEN04
 
 const PADDING = { top: 32, right: 16, bottom: 28, left: 56 };
 const LEGEND_HEIGHT = 26;
-const TOOLTIP_WIDTH = 210;
+const TOOLTIP_WIDTH = 220;
 
 interface ColoredSeries {
   name: string;
@@ -29,6 +31,8 @@ interface HoverRow {
   name: string;
   color: string;
   value: number;
+  aiScore?: number;
+  zScore?: number;
 }
 
 const getStyles = (theme: GrafanaTheme2) => {
@@ -44,15 +48,52 @@ const getStyles = (theme: GrafanaTheme2) => {
       left: 0;
       display: block;
     `,
-    credit: css`
+    header: css`
       position: absolute;
       top: 4px;
+      left: 8px;
       right: 8px;
       z-index: 1;
-      max-width: calc(100% - 16px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: ${theme.typography.bodySmall.fontSize};
+    `,
+    info: css`
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      color: ${theme.colors.text.secondary};
+      & > span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    `,
+    infoError: css`
+      color: ${theme.colors.error.text};
+    `,
+    retrain: css`
+      flex-shrink: 0;
+      cursor: pointer;
+      font: inherit;
+      color: ${theme.colors.text.primary};
+      background: ${theme.colors.background.secondary};
+      border: 1px solid ${theme.colors.border.medium};
+      border-radius: ${theme.shape.radius.default};
+      padding: 0 6px;
+      &:hover {
+        border-color: ${theme.colors.border.strong};
+      }
+    `,
+    credit: css`
+      flex-shrink: 0;
+      max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
-      font-size: ${theme.typography.bodySmall.fontSize};
       color: ${theme.colors.text.secondary};
       background: ${theme.colors.background.secondary};
       padding: 2px 8px;
@@ -66,13 +107,6 @@ const getStyles = (theme: GrafanaTheme2) => {
     grid: css`
       stroke: ${theme.colors.border.weak};
       stroke-width: 1;
-    `,
-    counter: css`
-      position: absolute;
-      top: 6px;
-      left: ${PADDING.left}px;
-      font-size: ${theme.typography.bodySmall.fontSize};
-      color: ${theme.colors.text.secondary};
     `,
     hoverLine: css`
       stroke: ${theme.colors.text.secondary};
@@ -109,6 +143,12 @@ const getStyles = (theme: GrafanaTheme2) => {
     legendItemHidden: css`
       opacity: 0.4;
       text-decoration: line-through;
+    `,
+    markerKey: css`
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: ${theme.colors.text.secondary};
     `,
     swatch: css`
       display: inline-block;
@@ -147,6 +187,10 @@ const getStyles = (theme: GrafanaTheme2) => {
       text-overflow: ellipsis;
       white-space: nowrap;
     `,
+    tooltipFlag: css`
+      padding-left: 18px;
+      font-weight: ${theme.typography.fontWeightMedium};
+    `,
   };
 };
 
@@ -161,21 +205,23 @@ function formatValue(v: number, range: number): string {
   return v.toFixed(decimals);
 }
 
-export const SimplePanel: React.FC<Props> = ({
-  options,
-  data,
-  width,
-  height,
-  fieldConfig,
-  id,
-  timeRange,
-  timeZone,
-}) => {
+export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fieldConfig, id, timeRange, timeZone }) => {
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
   const series = useMemo(() => extractSeries(data.series), [data.series]);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [hoverX, setHoverX] = useState<number | null>(null);
+  const [retrainToken, setRetrainToken] = useState(0);
+
+  const { detections, training } = useAnomalyDetection({
+    series,
+    enabled: options.aiEnabled,
+    method: options.aiMethod,
+    windowSize: options.aiWindow,
+    epochs: options.aiEpochs,
+    k: options.aiSensitivity,
+    retrainToken,
+  });
 
   const sizeClass = css`
     width: ${width}px;
@@ -185,11 +231,19 @@ export const SimplePanel: React.FC<Props> = ({
   if (series.length === 0) {
     return (
       <div className={cx(styles.wrapper, sizeClass)}>
-        <Credit className={styles.credit} />
+        <div className={styles.header}>
+          <div className={styles.info} />
+          <Credit className={styles.credit} />
+        </div>
         <PanelDataErrorView fieldConfig={fieldConfig} panelId={id} data={data} needsTimeField needsNumberField />
       </div>
     );
   }
+
+  const aiColor = theme.colors.error.main;
+  const zColor = theme.colors.warning.main;
+  const usesAi = options.aiEnabled && options.aiMethod !== 'zscore';
+  const usesZ = options.aiEnabled && options.aiMethod !== 'ai';
 
   // ---- Colors and visibility --------------------------------------------
   const palette = theme.visualization.palette;
@@ -210,6 +264,46 @@ export const SimplePanel: React.FC<Props> = ({
       return next;
     });
   };
+
+  // ---- AI status text -----------------------------------------------------
+  let statusText = '';
+  let statusIsError = false;
+  if (options.aiEnabled) {
+    if (training.error) {
+      statusText = `AI error: ${training.error}`;
+      statusIsError = true;
+    } else if (training.active) {
+      statusText = `AI: training on ${training.name} · epoch ${training.epoch}/${options.aiEpochs}`;
+    } else {
+      let aiCount = 0;
+      let zCount = 0;
+      const aAll: boolean[] = [];
+      const zAll: boolean[] = [];
+      Object.values(detections).forEach((det: SeriesDetection) => {
+        if (det.ai) {
+          aiCount += countFlags(det.ai.flags);
+        }
+        if (det.z) {
+          zCount += countFlags(det.z.flags);
+        }
+        if (det.ai && det.z) {
+          aAll.push(...det.ai.flags);
+          zAll.push(...det.z.flags);
+        }
+      });
+      const parts: string[] = [];
+      if (usesAi) {
+        parts.push(`AI: ${aiCount} anomalies`);
+      }
+      if (usesZ) {
+        parts.push(`z-score: ${zCount}`);
+      }
+      if (usesAi && usesZ && aAll.length > 0) {
+        parts.push(`agreement ${Math.round(jaccard(aAll, zAll) * 100)}%`);
+      }
+      statusText = parts.join(' · ');
+    }
+  }
 
   // ---- Scales -------------------------------------------------------------
   const chartHeight = options.showLegend ? height - LEGEND_HEIGHT : height;
@@ -242,7 +336,6 @@ export const SimplePanel: React.FC<Props> = ({
   const x = (t: number) => PADDING.left + ((t - tMin) / (tMax - tMin || 1)) * innerW;
   const y = (v: number) => bottomY - ((v - vMin) / (vMax - vMin)) * innerH;
 
-  // Responsive: fewer ticks on narrow / short panels
   const xTickCount = width < 400 ? 3 : 5;
   const yTickCount = chartHeight < 180 ? 3 : 5;
   const ticksX = Array.from({ length: xTickCount }, (_, i) => i / (xTickCount - 1));
@@ -256,14 +349,21 @@ export const SimplePanel: React.FC<Props> = ({
     const tAtMouse = tMin + ((hoverX - PADDING.left) / innerW) * (tMax - tMin);
     const rows: HoverRow[] = [];
     let snapT = tAtMouse;
-    visible.forEach((s, k) => {
+    visible.forEach((s, n) => {
       const idx = nearestIndex(s.points, tAtMouse);
       if (idx >= 0) {
         const p = s.points[idx];
-        if (k === 0) {
+        if (n === 0) {
           snapT = p.t;
         }
-        rows.push({ name: s.name, color: s.color, value: p.v });
+        const det = detections[s.name];
+        rows.push({
+          name: s.name,
+          color: s.color,
+          value: p.v,
+          aiScore: det?.ai?.flags[idx] ? det.ai.scores[idx] : undefined,
+          zScore: det?.z?.flags[idx] ? det.z.scores[idx] : undefined,
+        });
       }
     });
     hover = { x: x(snapT), t: snapT, rows };
@@ -310,16 +410,67 @@ export const SimplePanel: React.FC<Props> = ({
     );
   };
 
+  const renderAnomalies = (s: ColoredSeries) => {
+    const det = detections[s.name];
+    if (!det) {
+      return null;
+    }
+    const z = det.z;
+    const ai = det.ai;
+    return (
+      <g key={`anomalies-${s.name}`} pointerEvents="none">
+        {z &&
+          s.points.map((p, j) =>
+            z.flags[j] ? (
+              <rect
+                key={`z-${j}`}
+                x={x(p.t) - 3}
+                y={y(p.v) - 3}
+                width={6}
+                height={6}
+                fill={zColor}
+                transform={`rotate(45 ${x(p.t)} ${y(p.v)})`}
+              />
+            ) : null
+          )}
+        {ai &&
+          s.points.map((p, j) =>
+            ai.flags[j] ? (
+              <circle key={`ai-${j}`} cx={x(p.t)} cy={y(p.v)} r={6} fill="none" stroke={aiColor} strokeWidth={2} />
+            ) : null
+          )}
+      </g>
+    );
+  };
+
   const thresholdColor = theme.visualization.getColorByName(options.thresholdColor);
 
   return (
     <div className={cx(styles.wrapper, sizeClass)}>
-      <Credit className={styles.credit} />
-      {options.showSeriesCount && (
-        <div className={styles.counter} data-testid="simple-panel-series-counter">
-          Number of series: {series.length}
+      <div className={styles.header}>
+        <div className={styles.info}>
+          {options.showSeriesCount && (
+            <span data-testid="simple-panel-series-counter">Number of series: {series.length}</span>
+          )}
+          {statusText && (
+            <span className={cx(statusIsError && styles.infoError)} data-testid="ai-status" title={statusText}>
+              {statusText}
+            </span>
+          )}
+          {usesAi && !training.active && (
+            <button
+              type="button"
+              className={styles.retrain}
+              onClick={() => setRetrainToken((t) => t + 1)}
+              title="Retrain the AI model on the current data"
+              data-testid="ai-retrain"
+            >
+              ↻ Retrain
+            </button>
+          )}
         </div>
-      )}
+        <Credit className={styles.credit} />
+      </div>
 
       <svg className={styles.svg} width={width} height={chartHeight} data-testid="anomaly-chart">
         <defs>
@@ -353,8 +504,11 @@ export const SimplePanel: React.FC<Props> = ({
           );
         })}
 
-        {/* Series */}
-        <g clipPath={`url(#${clipId})`}>{visible.map(renderSeries)}</g>
+        {/* Series + anomaly markers */}
+        <g clipPath={`url(#${clipId})`}>
+          {visible.map(renderSeries)}
+          {visible.map(renderAnomalies)}
+        </g>
 
         {/* Threshold line */}
         {options.showThreshold && (
@@ -382,7 +536,7 @@ export const SimplePanel: React.FC<Props> = ({
 
         {/* Hover crosshair */}
         {hover && (
-          <g>
+          <g pointerEvents="none">
             <line className={styles.hoverLine} x1={hover.x} x2={hover.x} y1={PADDING.top} y2={bottomY} />
             {hover.rows.map((r) => (
               <circle
@@ -393,7 +547,6 @@ export const SimplePanel: React.FC<Props> = ({
                 fill={r.color}
                 stroke={theme.colors.background.primary}
                 strokeWidth={1.5}
-                pointerEvents="none"
               />
             ))}
           </g>
@@ -415,16 +568,26 @@ export const SimplePanel: React.FC<Props> = ({
 
       {hover && hover.rows.length > 0 && (
         <div className={styles.tooltip} style={{ left: tooltipLeft, top: PADDING.top }} data-testid="anomaly-tooltip">
-          <div className={styles.tooltipTime}>
-            {dateTimeFormat(hover.t, { format: 'YYYY-MM-DD HH:mm:ss', timeZone })}
-          </div>
+          <div className={styles.tooltipTime}>{dateTimeFormat(hover.t, { format: 'YYYY-MM-DD HH:mm:ss', timeZone })}</div>
           {hover.rows.map((r) => (
-            <div key={r.name} className={styles.tooltipRow}>
-              <span className={styles.tooltipName}>
-                <span className={styles.swatch} style={{ background: r.color }} />
-                {r.name}
-              </span>
-              <strong>{r.value.toFixed(2)}</strong>
+            <div key={r.name}>
+              <div className={styles.tooltipRow}>
+                <span className={styles.tooltipName}>
+                  <span className={styles.swatch} style={{ background: r.color }} />
+                  {r.name}
+                </span>
+                <strong>{r.value.toFixed(2)}</strong>
+              </div>
+              {r.aiScore !== undefined && (
+                <div className={styles.tooltipFlag} style={{ color: aiColor }}>
+                  ⚠ AI anomaly · {r.aiScore.toFixed(1)}σ
+                </div>
+              )}
+              {r.zScore !== undefined && (
+                <div className={styles.tooltipFlag} style={{ color: zColor }}>
+                  ◆ z-score anomaly · {r.zScore.toFixed(1)}σ
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -447,6 +610,22 @@ export const SimplePanel: React.FC<Props> = ({
               </button>
             );
           })}
+          {usesAi && (
+            <span className={styles.markerKey}>
+              <svg width="12" height="12">
+                <circle cx="6" cy="6" r="4.5" fill="none" stroke={aiColor} strokeWidth="2" />
+              </svg>
+              AI anomaly
+            </span>
+          )}
+          {usesZ && (
+            <span className={styles.markerKey}>
+              <svg width="12" height="12">
+                <rect x="3" y="3" width="6" height="6" fill={zColor} transform="rotate(45 6 6)" />
+              </svg>
+              z-score anomaly
+            </span>
+          )}
         </div>
       )}
     </div>

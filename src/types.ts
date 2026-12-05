@@ -3,6 +3,7 @@
  * Developed by Busenaz Elik (2100005914), Fall 2026
  */
 export type DrawMode = 'line' | 'points' | 'area';
+export type AiMethod = 'ai' | 'zscore' | 'both';
 
 export interface SimpleOptions {
   drawMode: DrawMode;
@@ -13,4 +14,9 @@ export interface SimpleOptions {
   showThreshold: boolean;
   thresholdValue: number;
   thresholdColor: string;
+  aiEnabled: boolean;
+  aiMethod: AiMethod;
+  aiSensitivity: number;
+  aiWindow: number;
+  aiEpochs: number;
 }

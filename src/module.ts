@@ -6,6 +6,8 @@ import { PanelPlugin } from '@grafana/data';
 import { SimpleOptions } from './types';
 import { SimplePanel } from './components/SimplePanel';
 
+const AI_CATEGORY = ['AI anomaly detection'];
+
 export const plugin = new PanelPlugin<SimpleOptions>(SimplePanel).setPanelOptions((builder) => {
   return builder
     .addRadio({
@@ -66,5 +68,53 @@ export const plugin = new PanelPlugin<SimpleOptions>(SimplePanel).setPanelOption
       category: ['Threshold'],
       defaultValue: 'red',
       showIf: (o) => o.showThreshold,
+    })
+    .addBooleanSwitch({
+      path: 'aiEnabled',
+      name: 'Enable anomaly detection',
+      description: 'Runs entirely in your browser with TensorFlow.js; no data leaves the dashboard',
+      category: AI_CATEGORY,
+      defaultValue: true,
+    })
+    .addRadio({
+      path: 'aiMethod',
+      name: 'Detector',
+      description: 'AI = neural forecaster trained in the browser. z-score = classic statistical baseline.',
+      category: AI_CATEGORY,
+      defaultValue: 'both',
+      settings: {
+        options: [
+          { value: 'ai', label: 'AI (TF.js)' },
+          { value: 'zscore', label: 'z-score' },
+          { value: 'both', label: 'Compare both' },
+        ],
+      },
+      showIf: (o) => o.aiEnabled,
+    })
+    .addSliderInput({
+      path: 'aiSensitivity',
+      name: 'Anomaly threshold (σ)',
+      description: 'A point is flagged when its score is above this many standard deviations. Lower = more anomalies.',
+      category: AI_CATEGORY,
+      defaultValue: 3,
+      settings: { min: 1.5, max: 8, step: 0.5 },
+      showIf: (o) => o.aiEnabled,
+    })
+    .addSliderInput({
+      path: 'aiWindow',
+      name: 'Window size',
+      description: 'How many previous points the detectors look at',
+      category: AI_CATEGORY,
+      defaultValue: 16,
+      settings: { min: 4, max: 64, step: 4 },
+      showIf: (o) => o.aiEnabled,
+    })
+    .addSliderInput({
+      path: 'aiEpochs',
+      name: 'Training epochs',
+      category: AI_CATEGORY,
+      defaultValue: 30,
+      settings: { min: 5, max: 100, step: 5 },
+      showIf: (o) => o.aiEnabled && o.aiMethod !== 'zscore',
     });
 });
