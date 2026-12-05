@@ -37,9 +37,10 @@ interface Params {
   epochs: number;
   k: number;
   retrainToken: number;
+  robust: boolean;
 }
 
-export function useAnomalyDetection({ series, enabled, method, windowSize, epochs, k, retrainToken }: Params) {
+export function useAnomalyDetection({ series, enabled, method, windowSize, epochs, k, retrainToken, robust }: Params) {
   // Refs are only touched inside effects (never during render)
   const modelStore = useRef(new Map<string, ForecastModel>());
   const latestSeries = useRef(series);
@@ -92,7 +93,7 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
           }
           setTraining({ active: true, epoch: 0, name: s.name });
           const values = s.points.slice(-MAX_TRAIN_POINTS).map((p) => p.v);
-          const fm = await trainForecaster(values, windowSize, epochs, (epoch) => {
+          const fm = await trainForecaster(values, windowSize, epochs, robust, (epoch) => {
             if (!cancelled) {
               setTraining((t) => ({ ...t, epoch }));
             }
@@ -118,7 +119,7 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
     return () => {
       cancelled = true;
     };
-  }, [useAi, enoughData, windowSize, epochs, retrainToken, growthStep, namesKey]);
+  }, [useAi, enoughData, windowSize, epochs, retrainToken, growthStep, namesKey, robust]);
 
   // Score the current data on every refresh (no training here)
   const detections = useMemo(() => {
@@ -133,13 +134,13 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
         det.z = rollingZScore(values, windowSize, k);
       }
       const fm = models.get(s.name);
-      if (method !== 'zscore' && fm && fm.windowSize === windowSize) {
+      if (method !== 'zscore' && fm && fm.windowSize === windowSize && fm.robust === robust) {
         det.ai = scoreWithModel(fm, values, k);
       }
       out[s.name] = det;
     }
     return out;
-  }, [series, enabled, method, windowSize, k, models]);
+  }, [series, enabled, method, windowSize, k, models, robust]);
 
   const waiting = useAi && !enoughData ? { have, need } : null;
   return { detections, training, waiting };

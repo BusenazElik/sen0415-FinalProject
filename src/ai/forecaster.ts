@@ -5,13 +5,18 @@
  * AI detector: a small neural network trained in the browser with TensorFlow.js.
  * It learns to predict the next value from the previous `windowSize` values.
  * Points the model cannot predict (large residual) are flagged as anomalies.
+ *
+ * v1: raw input windows, MSE loss.
+ * v2 (robust): Hampel-cleaned input windows + Huber loss. This removes the
+ *     "echo" false positives that appear after every spike in v1.
  */
 import * as tf from '@tensorflow/tfjs';
-import { DetectionResult, robustStats } from './detectors';
+import { DetectionResult, hampel, robustStats } from './detectors';
 
 export interface ForecastModel {
   model: tf.Sequential;
   windowSize: number;
+  robust: boolean;
   scale: number; // typical step size of the series, used for normalisation
   residualCenter: number; // robust center of training residuals
   residualSpread: number; // robust spread of training residuals
@@ -28,27 +33,44 @@ export function diffScale(values: number[]): number {
 }
 
 /**
- * Builds (window -> next value) training pairs.
- * Each window is shifted by its own last value, so the network learns the
- * shape of recent change instead of the absolute level (robust to drift).
+ * Builds (window -> next value) pairs.
+ * Windows are taken from `inputs` (raw in v1, Hampel-cleaned in v2) and are
+ * shifted by their own last value, so the network learns the shape of recent
+ * change instead of the absolute level (robust to drift).
+ * Targets always come from the real `targets` values, so real spikes stay detectable.
  */
-export function buildWindows(values: number[], windowSize: number, scale: number): { xs: number[][]; ys: number[] } {
+export function buildWindows(
+  targets: number[],
+  inputs: number[],
+  windowSize: number,
+  scale: number
+): { xs: number[][]; ys: number[] } {
   const xs: number[][] = [];
   const ys: number[] = [];
-  for (let i = windowSize; i < values.length; i++) {
-    const last = values[i - 1];
+  for (let i = windowSize; i < targets.length; i++) {
+    const last = inputs[i - 1];
     const w: number[] = [];
     for (let j = i - windowSize; j < i; j++) {
-      w.push((values[j] - last) / scale);
+      w.push((inputs[j] - last) / scale);
     }
     xs.push(w);
-    ys.push((values[i] - last) / scale);
+    ys.push((targets[i] - last) / scale);
   }
   return { xs, ys };
 }
 
-export function predictResiduals(model: tf.Sequential, values: number[], windowSize: number, scale: number): number[] {
-  const { xs, ys } = buildWindows(values, windowSize, scale);
+function prepareInputs(values: number[], robust: boolean): number[] {
+  return robust ? hampel(values) : values;
+}
+
+export function predictResiduals(
+  model: tf.Sequential,
+  values: number[],
+  windowSize: number,
+  scale: number,
+  robust: boolean
+): number[] {
+  const { xs, ys } = buildWindows(values, prepareInputs(values, robust), windowSize, scale);
   if (xs.length === 0) {
     return [];
   }
@@ -62,12 +84,13 @@ export async function trainForecaster(
   values: number[],
   windowSize: number,
   epochs: number,
+  robust: boolean,
   onEpoch?: (epoch: number, loss: number) => void
 ): Promise<ForecastModel> {
   await tf.ready();
 
   const scale = diffScale(values);
-  const { xs, ys } = buildWindows(values, windowSize, scale);
+  const { xs, ys } = buildWindows(values, prepareInputs(values, robust), windowSize, scale);
   if (xs.length < 20) {
     throw new Error(`need at least ${windowSize + 20} points to train`);
   }
@@ -76,7 +99,8 @@ export async function trainForecaster(
   model.add(tf.layers.dense({ inputShape: [windowSize], units: 32, activation: 'relu' }));
   model.add(tf.layers.dense({ units: 16, activation: 'relu' }));
   model.add(tf.layers.dense({ units: 1 }));
-  model.compile({ optimizer: tf.train.adam(0.01), loss: 'meanSquaredError' });
+  const huber = (yTrue: tf.Tensor, yPred: tf.Tensor) => tf.losses.huberLoss(yTrue, yPred);
+  model.compile({ optimizer: tf.train.adam(0.01), loss: robust ? huber : 'meanSquaredError' });
 
   const xT = tf.tensor2d(xs);
   const yT = tf.tensor2d(ys, [ys.length, 1]);
@@ -99,8 +123,8 @@ export async function trainForecaster(
     yT.dispose();
   }
 
-  const { center, spread } = robustStats(predictResiduals(model, values, windowSize, scale));
-  return { model, windowSize, scale, residualCenter: center, residualSpread: spread, finalLoss };
+  const { center, spread } = robustStats(predictResiduals(model, values, windowSize, scale, robust));
+  return { model, windowSize, robust, scale, residualCenter: center, residualSpread: spread, finalLoss };
 }
 
 /** Scores every point with an already trained model (fast, no training). */
@@ -108,7 +132,7 @@ export function scoreWithModel(fm: ForecastModel, values: number[], k: number): 
   const n = values.length;
   const scores = new Array<number>(n).fill(0);
   const flags = new Array<boolean>(n).fill(false);
-  const residuals = predictResiduals(fm.model, values, fm.windowSize, fm.scale);
+  const residuals = predictResiduals(fm.model, values, fm.windowSize, fm.scale, fm.robust);
   for (let j = 0; j < residuals.length; j++) {
     const i = j + fm.windowSize;
     scores[i] = (residuals[j] - fm.residualCenter) / fm.residualSpread;

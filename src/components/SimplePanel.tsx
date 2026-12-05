@@ -213,7 +213,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [retrainToken, setRetrainToken] = useState(0);
 
-  const { detections, training } = useAnomalyDetection({
+  const { detections, training, waiting } = useAnomalyDetection({
     series,
     enabled: options.aiEnabled,
     method: options.aiMethod,
@@ -221,6 +221,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     epochs: options.aiEpochs,
     k: options.aiSensitivity,
     retrainToken,
+    robust: options.aiRobust,
   });
 
   const sizeClass = css`
@@ -265,7 +266,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     });
   };
 
-  // ---- AI status text -----------------------------------------------------
+    // ---- AI status text -----------------------------------------------------
   let statusText = '';
   let statusIsError = false;
   if (options.aiEnabled) {
@@ -274,6 +275,8 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       statusIsError = true;
     } else if (training.active) {
       statusText = `AI: training on ${training.name} · epoch ${training.epoch}/${options.aiEpochs}`;
+    } else if (waiting) {
+      statusText = `AI: waiting for data (${waiting.have}/${waiting.need} points)`;
     } else {
       let aiCount = 0;
       let zCount = 0;
@@ -298,7 +301,8 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       if (usesZ) {
         parts.push(`z-score: ${zCount}`);
       }
-      if (usesAi && usesZ && aAll.length > 0) {
+      // Agreement is only meaningful when at least one detector flagged something
+      if (usesAi && usesZ && aAll.length > 0 && aiCount + zCount > 0) {
         parts.push(`agreement ${Math.round(jaccard(aAll, zAll) * 100)}%`);
       }
       statusText = parts.join(' · ');
@@ -308,7 +312,14 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
   // ---- Scales -------------------------------------------------------------
   const chartHeight = options.showLegend ? height - LEGEND_HEIGHT : height;
   const tMin = timeRange.from.valueOf();
-  const tMax = timeRange.to.valueOf();
+    // Live data can arrive after the query's "to" time, so extend the axis to the last point
+  let lastPointT = -Infinity;
+  for (const s of colored) {
+    if (s.points.length > 0) {
+      lastPointT = Math.max(lastPointT, s.points[s.points.length - 1].t);
+    }
+  }
+  const tMax = Math.max(timeRange.to.valueOf(), lastPointT);
 
   let vMin = Infinity;
   let vMax = -Infinity;

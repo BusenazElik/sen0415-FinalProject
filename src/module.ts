@@ -116,5 +116,14 @@ export const plugin = new PanelPlugin<SimpleOptions>(SimplePanel).setPanelOption
       defaultValue: 30,
       settings: { min: 5, max: 100, step: 5 },
       showIf: (o) => o.aiEnabled && o.aiMethod !== 'zscore',
+    })
+    .addBooleanSwitch({
+      path: 'aiRobust',
+      name: 'Robust inputs (v2)',
+      description:
+        'Cleans spikes from the model input history (Hampel filter) and trains with Huber loss. Turn off to see v1 and its "echo" false positives after each spike.',
+      category: AI_CATEGORY,
+      defaultValue: true,
+      showIf: (o) => o.aiEnabled && o.aiMethod !== 'zscore',
     });
 });

@@ -79,3 +79,23 @@ export function jaccard(a: boolean[], b: boolean[]): number {
 export function countFlags(flags: boolean[]): number {
   return flags.reduce((c, f) => c + (f ? 1 : 0), 0);
 }
+
+
+/**
+ * Hampel filter: replaces points that deviate more than t × (scaled MAD) from
+ * the median of their neighbourhood (±half points) with that median.
+ * Used to clean the model's *input* history, so that a single spike does not
+ * distort the next predictions ("echo" false positives).
+ */
+export function hampel(values: number[], half = 3, t = 3): number[] {
+  const out = values.slice();
+  for (let i = 0; i < values.length; i++) {
+    const neigh = values.slice(Math.max(0, i - half), Math.min(values.length, i + half + 1));
+    const med = median(neigh);
+    const mad = 1.4826 * median(neigh.map((v) => Math.abs(v - med)));
+    if (mad > 0 && Math.abs(values[i] - med) > t * mad) {
+      out[i] = med;
+    }
+  }
+  return out;
+}
