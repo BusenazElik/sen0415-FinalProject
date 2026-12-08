@@ -10,17 +10,32 @@
  * v2 (robust): Hampel-cleaned input windows + Huber loss. This removes the
  *     "echo" false positives that appear after every spike in v1.
  * v3: threshold calibrated on held-out (most recent 20%) windows, not on training data.
+ *
+ * TensorFlow.js is loaded lazily (separate chunk) the first time a model is trained,
+ * so the panel opens fast and z-score-only mode never downloads it.
  */
-import * as tf from '@tensorflow/tfjs';
+import type * as TF from '@tensorflow/tfjs';
 import { DetectionResult, hampel, robustStats } from './detectors';
 
+type Tf = typeof TF;
+let tfPromise: Promise<Tf> | null = null;
+
+/** Loads TensorFlow.js once, on first use. */
+export function loadTf(): Promise<Tf> {
+  if (!tfPromise) {
+    tfPromise = import(/* webpackChunkName: "tfjs" */ '@tensorflow/tfjs');
+  }
+  return tfPromise;
+}
+
 export interface ForecastModel {
-  model: tf.Sequential;
+  tf: Tf;
+  model: TF.Sequential;
   windowSize: number;
   robust: boolean;
   scale: number; // typical step size of the series, used for normalisation
-  residualCenter: number; // robust center of training residuals
-  residualSpread: number; // robust spread of training residuals
+  residualCenter: number; // robust center of held-out residuals
+  residualSpread: number; // robust spread of held-out residuals
   finalLoss: number;
 }
 
@@ -64,18 +79,11 @@ function prepareInputs(values: number[], robust: boolean): number[] {
   return robust ? hampel(values) : values;
 }
 
-export function predictResiduals(
-  model: tf.Sequential,
-  values: number[],
-  windowSize: number,
-  scale: number,
-  robust: boolean
-): number[] {
-  const { xs, ys } = buildWindows(values, prepareInputs(values, robust), windowSize, scale);
+function predictAbsResiduals(tf: Tf, model: TF.Sequential, xs: number[][], ys: number[]): number[] {
   if (xs.length === 0) {
     return [];
   }
-  const out = tf.tidy(() => (model.predict(tf.tensor2d(xs)) as tf.Tensor).flatten());
+  const out = tf.tidy(() => (model.predict(tf.tensor2d(xs)) as TF.Tensor).flatten());
   const preds = Array.from(out.dataSync());
   out.dispose();
   return ys.map((y, i) => Math.abs(preds[i] - y));
@@ -88,6 +96,7 @@ export async function trainForecaster(
   robust: boolean,
   onEpoch?: (epoch: number, loss: number) => void
 ): Promise<ForecastModel> {
+  const tf = await loadTf();
   await tf.ready();
 
   const scale = diffScale(values);
@@ -107,7 +116,7 @@ export async function trainForecaster(
   model.add(tf.layers.dense({ inputShape: [windowSize], units: 32, activation: 'relu' }));
   model.add(tf.layers.dense({ units: 16, activation: 'relu' }));
   model.add(tf.layers.dense({ units: 1 }));
-  const huber = (yTrue: tf.Tensor, yPred: tf.Tensor) => tf.losses.huberLoss(yTrue, yPred);
+  const huber = (yTrue: TF.Tensor, yPred: TF.Tensor) => tf.losses.huberLoss(yTrue, yPred);
   model.compile({ optimizer: tf.train.adam(0.01), loss: robust ? huber : 'meanSquaredError' });
 
   const xT = tf.tensor2d(xs.slice(0, nTrain));
@@ -132,13 +141,10 @@ export async function trainForecaster(
   }
 
   // Calibrate the residual distribution on the held-out windows
-  const out = tf.tidy(() => (model.predict(tf.tensor2d(xs.slice(nTrain))) as tf.Tensor).flatten());
-  const preds = Array.from(out.dataSync());
-  out.dispose();
-  const calibration = ys.slice(nTrain).map((y, i) => Math.abs(preds[i] - y));
+  const calibration = predictAbsResiduals(tf, model, xs.slice(nTrain), ys.slice(nTrain));
   const { center, spread } = robustStats(calibration);
 
-  return { model, windowSize, robust, scale, residualCenter: center, residualSpread: spread, finalLoss };
+  return { tf, model, windowSize, robust, scale, residualCenter: center, residualSpread: spread, finalLoss };
 }
 
 /** Scores every point with an already trained model (fast, no training). */
@@ -146,7 +152,8 @@ export function scoreWithModel(fm: ForecastModel, values: number[], k: number): 
   const n = values.length;
   const scores = new Array<number>(n).fill(0);
   const flags = new Array<boolean>(n).fill(false);
-  const residuals = predictResiduals(fm.model, values, fm.windowSize, fm.scale, fm.robust);
+  const { xs, ys } = buildWindows(values, prepareInputs(values, fm.robust), fm.windowSize, fm.scale);
+  const residuals = predictAbsResiduals(fm.tf, fm.model, xs, ys);
   for (let j = 0; j < residuals.length; j++) {
     const i = j + fm.windowSize;
     scores[i] = (residuals[j] - fm.residualCenter) / fm.residualSpread;
