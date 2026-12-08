@@ -20,4 +20,5 @@ export interface SimpleOptions {
   aiWindow: number;
   aiEpochs: number;
   aiRobust: boolean;
+  truthField: string;
 }

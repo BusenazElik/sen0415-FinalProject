@@ -125,5 +125,14 @@ export const plugin = new PanelPlugin<SimpleOptions>(SimplePanel).setPanelOption
       category: AI_CATEGORY,
       defaultValue: true,
       showIf: (o) => o.aiEnabled && o.aiMethod !== 'zscore',
+    })
+    .addTextInput({
+      path: 'truthField',
+      name: 'Ground truth field',
+      description:
+        'Name of a 0/1 field that marks real anomalies (e.g. "spike" from the live generator). It is not drawn; when present, precision / recall / F1 are shown.',
+      category: AI_CATEGORY,
+      defaultValue: 'spike',
+      showIf: (o) => o.aiEnabled,
     });
 });

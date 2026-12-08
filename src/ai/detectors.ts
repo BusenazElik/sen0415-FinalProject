@@ -2,11 +2,21 @@
  * SEN0415 Advanced Web Programming - Final Project
  * Developed by Busenaz Elik (2100005914), Fall 2026
  *
- * Pure statistical helpers (no TensorFlow): baseline detector and comparison metrics.
+ * Pure statistical helpers (no TensorFlow): baseline detector, input cleaning,
+ * comparison and evaluation metrics.
  */
 export interface DetectionResult {
   scores: number[]; // anomaly score per point (in σ units)
   flags: boolean[]; // true = anomaly
+}
+
+export interface EvalResult {
+  tp: number; // flagged and really an anomaly
+  fp: number; // flagged but normal (false alarm)
+  fn: number; // real anomaly that was missed
+  precision: number;
+  recall: number;
+  f1: number;
 }
 
 export function median(values: number[]): number {
@@ -60,6 +70,25 @@ export function rollingZScore(values: number[], windowSize: number, k: number): 
   return { scores, flags };
 }
 
+/**
+ * Hampel filter: replaces points that deviate more than t × (scaled MAD) from
+ * the median of their neighbourhood (±half points) with that median.
+ * Used to clean the model's *input* history, so that a single spike does not
+ * distort the next predictions ("echo" false positives).
+ */
+export function hampel(values: number[], half = 3, t = 3): number[] {
+  const out = values.slice();
+  for (let i = 0; i < values.length; i++) {
+    const neigh = values.slice(Math.max(0, i - half), Math.min(values.length, i + half + 1));
+    const med = median(neigh);
+    const mad = 1.4826 * median(neigh.map((v) => Math.abs(v - med)));
+    if (mad > 0 && Math.abs(values[i] - med) > t * mad) {
+      out[i] = med;
+    }
+  }
+  return out;
+}
+
 /** Jaccard similarity of two flag arrays: |A ∩ B| / |A ∪ B| (1 when both are empty). */
 export function jaccard(a: boolean[], b: boolean[]): number {
   let inter = 0;
@@ -80,22 +109,31 @@ export function countFlags(flags: boolean[]): number {
   return flags.reduce((c, f) => c + (f ? 1 : 0), 0);
 }
 
+/** Precision, recall and F1 from raw counts. */
+export function withRates(tp: number, fp: number, fn: number): EvalResult {
+  const precision = tp + fp > 0 ? tp / (tp + fp) : 0;
+  const recall = tp + fn > 0 ? tp / (tp + fn) : 0;
+  const f1 = precision + recall > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+  return { tp, fp, fn, precision, recall, f1 };
+}
 
 /**
- * Hampel filter: replaces points that deviate more than t × (scaled MAD) from
- * the median of their neighbourhood (±half points) with that median.
- * Used to clean the model's *input* history, so that a single spike does not
- * distort the next predictions ("echo" false positives).
+ * Compares detector flags with the ground truth, point by point.
+ * Points before `start` are ignored (detectors cannot score them).
  */
-export function hampel(values: number[], half = 3, t = 3): number[] {
-  const out = values.slice();
-  for (let i = 0; i < values.length; i++) {
-    const neigh = values.slice(Math.max(0, i - half), Math.min(values.length, i + half + 1));
-    const med = median(neigh);
-    const mad = 1.4826 * median(neigh.map((v) => Math.abs(v - med)));
-    if (mad > 0 && Math.abs(values[i] - med) > t * mad) {
-      out[i] = med;
+export function evaluate(flags: boolean[], truth: boolean[], start = 0): EvalResult {
+  let tp = 0;
+  let fp = 0;
+  let fn = 0;
+  const n = Math.min(flags.length, truth.length);
+  for (let i = start; i < n; i++) {
+    if (flags[i] && truth[i]) {
+      tp++;
+    } else if (flags[i]) {
+      fp++;
+    } else if (truth[i]) {
+      fn++;
     }
   }
-  return out;
+  return withRates(tp, fp, fn);
 }

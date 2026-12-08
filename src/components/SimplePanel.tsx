@@ -10,8 +10,9 @@ import { css, cx } from '@emotion/css';
 import { useStyles2, useTheme2 } from '@grafana/ui';
 import { PanelDataErrorView } from '@grafana/runtime';
 import { extractSeries, nearestIndex, Point } from '../utils/series';
+import { niceTicks, timeTicks } from '../utils/ticks';
 import { useAnomalyDetection, SeriesDetection } from '../ai/useAnomalyDetection';
-import { countFlags, jaccard } from '../ai/detectors';
+import { countFlags, evaluate, EvalResult, jaccard, withRates } from '../ai/detectors';
 
 interface Props extends PanelProps<SimpleOptions> {}
 
@@ -19,12 +20,13 @@ export const DEVELOPER_CREDIT = 'Developed by Busenaz Elik (2100005914) · SEN04
 
 const PADDING = { top: 32, right: 16, bottom: 28, left: 56 };
 const LEGEND_HEIGHT = 26;
-const TOOLTIP_WIDTH = 220;
+const TOOLTIP_WIDTH = 230;
 
 interface ColoredSeries {
   name: string;
   color: string;
   points: Point[];
+  truth?: boolean[];
 }
 
 interface HoverRow {
@@ -33,6 +35,13 @@ interface HoverRow {
   value: number;
   aiScore?: number;
   zScore?: number;
+  isTrueSpike?: boolean;
+}
+
+interface Counts {
+  tp: number;
+  fp: number;
+  fn: number;
 }
 
 const getStyles = (theme: GrafanaTheme2) => {
@@ -150,6 +159,12 @@ const getStyles = (theme: GrafanaTheme2) => {
       gap: 4px;
       color: ${theme.colors.text.secondary};
     `,
+    evalText: css`
+      margin-left: auto;
+      padding-left: 12px;
+      color: ${theme.colors.text.primary};
+      font-weight: ${theme.typography.fontWeightMedium};
+    `,
     swatch: css`
       display: inline-block;
       width: 12px;
@@ -200,15 +215,22 @@ const Credit: React.FC<{ className: string }> = ({ className }) => (
   </div>
 );
 
-function formatValue(v: number, range: number): string {
-  const decimals = range >= 100 ? 0 : range >= 1 ? 1 : 3;
+/** Number of decimals that matches the tick step (e.g. step 0.5 -> 1 decimal). */
+function formatTick(v: number, step: number): string {
+  const decimals = step > 0 ? Math.min(Math.max(0, -Math.floor(Math.log10(step))), 4) : 1;
   return v.toFixed(decimals);
+}
+
+function formatEval(label: string, c: Counts): string {
+  const r = withRates(c.tp, c.fp, c.fn);
+  return `${label} P ${Math.round(r.precision * 100)}% R ${Math.round(r.recall * 100)}% F1 ${r.f1.toFixed(2)}`;
 }
 
 export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fieldConfig, id, timeRange, timeZone }) => {
   const theme = useTheme2();
   const styles = useStyles2(getStyles);
-  const series = useMemo(() => extractSeries(data.series), [data.series]);
+  const truthField = options.truthField ?? '';
+  const series = useMemo(() => extractSeries(data.series, truthField), [data.series, truthField]);
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [hoverX, setHoverX] = useState<number | null>(null);
   const [retrainToken, setRetrainToken] = useState(0);
@@ -243,6 +265,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
 
   const aiColor = theme.colors.error.main;
   const zColor = theme.colors.warning.main;
+  const truthColor = theme.colors.text.secondary;
   const usesAi = options.aiEnabled && options.aiMethod !== 'zscore';
   const usesZ = options.aiEnabled && options.aiMethod !== 'ai';
 
@@ -253,6 +276,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     color: theme.visualization.getColorByName(palette[i % palette.length]),
   }));
   const visible = colored.filter((s) => !hidden.has(s.name));
+  const anyTruth = colored.some((s) => s.truth !== undefined);
 
   const toggleSeries = (name: string) => {
     setHidden((prev) => {
@@ -266,7 +290,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     });
   };
 
-    // ---- AI status text -----------------------------------------------------
+  // ---- AI status text -----------------------------------------------------
   let statusText = '';
   let statusIsError = false;
   if (options.aiEnabled) {
@@ -309,10 +333,48 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     }
   }
 
+  // ---- Evaluation against ground truth (only if the data has a truth field)
+  let evalText = '';
+  if (options.aiEnabled && anyTruth && !training.active && !waiting) {
+    const aiSum: Counts = { tp: 0, fp: 0, fn: 0 };
+    const zSum: Counts = { tp: 0, fp: 0, fn: 0 };
+    const add = (acc: Counts, e: EvalResult) => {
+      acc.tp += e.tp;
+      acc.fp += e.fp;
+      acc.fn += e.fn;
+    };
+    let trueSpikes = 0;
+    let hasAi = false;
+    let hasZ = false;
+    for (const s of colored) {
+      const det = detections[s.name];
+      if (!s.truth || !det) {
+        continue;
+      }
+      trueSpikes += countFlags(s.truth.slice(options.aiWindow));
+      if (det.ai) {
+        hasAi = true;
+        add(aiSum, evaluate(det.ai.flags, s.truth, options.aiWindow));
+      }
+      if (det.z) {
+        hasZ = true;
+        add(zSum, evaluate(det.z.flags, s.truth, options.aiWindow));
+      }
+    }
+    const parts = [`${trueSpikes} true spikes`];
+    if (hasAi) {
+      parts.push(formatEval('AI', aiSum));
+    }
+    if (hasZ) {
+      parts.push(formatEval('z', zSum));
+    }
+    evalText = parts.join(' · ');
+  }
+
   // ---- Scales -------------------------------------------------------------
   const chartHeight = options.showLegend ? height - LEGEND_HEIGHT : height;
   const tMin = timeRange.from.valueOf();
-    // Live data can arrive after the query's "to" time, so extend the axis to the last point
+  // Live data can arrive after the query's "to" time, so extend the axis to the last point
   let lastPointT = -Infinity;
   for (const s of colored) {
     if (s.points.length > 0) {
@@ -347,11 +409,10 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
   const x = (t: number) => PADDING.left + ((t - tMin) / (tMax - tMin || 1)) * innerW;
   const y = (v: number) => bottomY - ((v - vMin) / (vMax - vMin)) * innerH;
 
-  const xTickCount = width < 400 ? 3 : 5;
-  const yTickCount = chartHeight < 180 ? 3 : 5;
-  const ticksX = Array.from({ length: xTickCount }, (_, i) => i / (xTickCount - 1));
-  const ticksY = Array.from({ length: yTickCount }, (_, i) => i / (yTickCount - 1));
-  const timeFormat = tMax - tMin > 24 * 60 * 60 * 1000 ? 'MM/DD HH:mm' : 'HH:mm';
+  // Responsive, "nice" ticks: their number depends on the panel size
+  const { ticks: xTicks, format: xFormat } = timeTicks(tMin, tMax, Math.max(2, Math.floor(innerW / 110)));
+  const yTicks = niceTicks(vMin, vMax, Math.max(2, Math.floor(innerH / 45)));
+  const yStep = yTicks.length > 1 ? yTicks[1] - yTicks[0] : vMax - vMin;
   const clipId = `anomaly-clip-${id}`;
 
   // ---- Hover --------------------------------------------------------------
@@ -374,6 +435,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
           value: p.v,
           aiScore: det?.ai?.flags[idx] ? det.ai.scores[idx] : undefined,
           zScore: det?.z?.flags[idx] ? det.z.scores[idx] : undefined,
+          isTrueSpike: s.truth ? s.truth[idx] : undefined,
         });
       }
     });
@@ -454,6 +516,27 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     );
   };
 
+  // Ground truth: small triangles on the bottom axis where a real spike was injected
+  const renderTruth = (s: ColoredSeries) => {
+    const truth = s.truth;
+    if (!truth) {
+      return null;
+    }
+    return (
+      <g key={`truth-${s.name}`} pointerEvents="none" data-testid="ground-truth">
+        {s.points.map((p, j) =>
+          truth[j] ? (
+            <path
+              key={`t-${j}`}
+              d={`M${x(p.t) - 4},${bottomY} L${x(p.t)},${bottomY - 7} L${x(p.t) + 4},${bottomY} Z`}
+              fill={truthColor}
+            />
+          ) : null
+        )}
+      </g>
+    );
+  };
+
   const thresholdColor = theme.visualization.getColorByName(options.thresholdColor);
 
   return (
@@ -491,34 +574,30 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
         </defs>
 
         {/* Y grid + labels */}
-        {ticksY.map((f) => {
-          const v = vMin + f * (vMax - vMin);
+        {yTicks.map((v) => {
           const yy = y(v);
           return (
-            <g key={`y-${f}`}>
+            <g key={`y-${v}`}>
               <line className={styles.grid} x1={PADDING.left} x2={PADDING.left + innerW} y1={yy} y2={yy} />
               <text className={styles.axisText} x={PADDING.left - 6} y={yy} textAnchor="end" dominantBaseline="middle">
-                {formatValue(v, vMax - vMin)}
+                {formatTick(v, yStep)}
               </text>
             </g>
           );
         })}
 
         {/* X labels */}
-        {ticksX.map((f) => {
-          const t = tMin + f * (tMax - tMin);
-          const anchor = f === 0 ? 'start' : f === 1 ? 'end' : 'middle';
-          return (
-            <text key={`x-${f}`} className={styles.axisText} x={x(t)} y={chartHeight - 8} textAnchor={anchor}>
-              {dateTimeFormat(t, { format: timeFormat, timeZone })}
-            </text>
-          );
-        })}
+        {xTicks.map((t) => (
+          <text key={`x-${t}`} className={styles.axisText} x={x(t)} y={chartHeight - 8} textAnchor="middle">
+            {dateTimeFormat(t, { format: xFormat, timeZone })}
+          </text>
+        ))}
 
-        {/* Series + anomaly markers */}
+        {/* Series, anomaly markers and ground truth */}
         <g clipPath={`url(#${clipId})`}>
           {visible.map(renderSeries)}
           {visible.map(renderAnomalies)}
+          {visible.map(renderTruth)}
         </g>
 
         {/* Threshold line */}
@@ -599,6 +678,11 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
                   ◆ z-score anomaly · {r.zScore.toFixed(1)}σ
                 </div>
               )}
+              {r.isTrueSpike && (
+                <div className={styles.tooltipFlag} style={{ color: truthColor }}>
+                  ▲ injected spike (ground truth)
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -635,6 +719,19 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
                 <rect x="3" y="3" width="6" height="6" fill={zColor} transform="rotate(45 6 6)" />
               </svg>
               z-score anomaly
+            </span>
+          )}
+          {anyTruth && (
+            <span className={styles.markerKey}>
+              <svg width="12" height="12">
+                <path d="M2,11 L6,4 L10,11 Z" fill={truthColor} />
+              </svg>
+              true spike
+            </span>
+          )}
+          {evalText && (
+            <span className={styles.evalText} data-testid="ai-eval" title={evalText}>
+              {evalText}
             </span>
           )}
         </div>

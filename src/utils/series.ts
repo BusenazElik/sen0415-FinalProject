@@ -3,8 +3,10 @@
  * Developed by Busenaz Elik (2100005914), Fall 2026
  *
  * Converts Grafana DataFrames into simple { t, v } point series.
+ * An optional 0/1 "ground truth" field (e.g. `spike` from the live generator)
+ * is not drawn as a series; it is attached to the other series as `truth`.
  */
-import { DataFrame, FieldType, getFieldDisplayName } from '@grafana/data';
+import { DataFrame, Field, FieldType, getFieldDisplayName } from '@grafana/data';
 
 export interface Point {
   t: number; // timestamp (ms)
@@ -14,9 +16,10 @@ export interface Point {
 export interface Series {
   name: string;
   points: Point[];
+  truth?: boolean[]; // aligned with points: true = real (injected) anomaly
 }
 
-export function extractSeries(frames: DataFrame[]): Series[] {
+export function extractSeries(frames: DataFrame[], truthField = ''): Series[] {
   const result: Series[] = [];
 
   for (const frame of frames) {
@@ -25,22 +28,31 @@ export function extractSeries(frames: DataFrame[]): Series[] {
       continue;
     }
 
+    const isTruth = (f: Field) =>
+      truthField !== '' && (f.name === truthField || getFieldDisplayName(f, frame, frames) === truthField);
+    const truthF = frame.fields.find((f) => f.type === FieldType.number && isTruth(f));
+
     for (const field of frame.fields) {
-      if (field.type !== FieldType.number) {
+      if (field.type !== FieldType.number || field === truthF) {
         continue;
       }
 
       const points: Point[] = [];
+      const truth: boolean[] = [];
       for (let i = 0; i < frame.length; i++) {
         const t = timeField.values[i];
         const v = field.values[i];
         if (typeof t === 'number' && typeof v === 'number' && Number.isFinite(v)) {
           points.push({ t, v });
+          if (truthF) {
+            truth.push(Number(truthF.values[i]) > 0);
+          }
         }
       }
 
       if (points.length > 0) {
-        result.push({ name: getFieldDisplayName(field, frame, frames), points });
+        const name = getFieldDisplayName(field, frame, frames);
+        result.push(truthF ? { name, points, truth } : { name, points });
       }
     }
   }

@@ -49,7 +49,7 @@ async function pushOne() {
   }
 
   // Influx line protocol: <measurement> <field>=<value>
-  const body = `sensor value=${value.toFixed(3)}`;
+    const body = `sensor value=${value.toFixed(3)},spike=${spike !== 0 ? 1 : 0}`;
   try {
     const res = await fetch(`${GRAFANA_URL}/api/live/push/${STREAM}`, {
       method: 'POST',
