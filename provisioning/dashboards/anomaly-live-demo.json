@@ -1,0 +1,140 @@
+{
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "liveNow": false,
+  "panels": [
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "grafana"
+      },
+      "gridPos": {
+        "h": 11,
+        "w": 21,
+        "x": 0,
+        "y": 0
+      },
+      "id": 1,
+      "options": {
+        "aiEnabled": true,
+        "aiEpochs": 30,
+        "aiMethod": "both",
+        "aiRobust": true,
+        "aiSensitivity": 6,
+        "aiWindow": 16,
+        "drawMode": "line",
+        "lineWidth": 1.5,
+        "showLegend": true,
+        "showSeriesCount": false,
+        "showThreshold": false,
+        "showTooltip": true,
+        "thresholdColor": "red",
+        "thresholdValue": 50,
+        "truthField": "spike",
+        "zSensitivity": 4
+      },
+      "pluginVersion": "1.0.0",
+      "targets": [
+        {
+          "channel": "stream/anomaly/sensor",
+          "datasource": {
+            "type": "datasource",
+            "uid": "grafana"
+          },
+          "queryType": "measurements",
+          "refId": "A"
+        }
+      ],
+      "title": "AI v3 (robust)",
+      "type": "busenazelik-anomaly-panel"
+    },
+    {
+      "datasource": {
+        "type": "datasource",
+        "uid": "grafana"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 21,
+        "x": 0,
+        "y": 11
+      },
+      "id": 2,
+      "options": {
+        "aiEnabled": true,
+        "aiEpochs": 30,
+        "aiMethod": "both",
+        "aiRobust": false,
+        "aiSensitivity": 6,
+        "aiWindow": 16,
+        "drawMode": "line",
+        "lineWidth": 1.5,
+        "showLegend": true,
+        "showSeriesCount": false,
+        "showThreshold": false,
+        "showTooltip": true,
+        "thresholdColor": "red",
+        "thresholdValue": 50,
+        "truthField": "spike",
+        "zSensitivity": 4
+      },
+      "pluginVersion": "1.0.0",
+      "targets": [
+        {
+          "channel": "stream/anomaly/sensor",
+          "datasource": {
+            "type": "datasource",
+            "uid": "grafana"
+          },
+          "queryType": "measurements",
+          "refId": "A"
+        }
+      ],
+      "title": "AI v1",
+      "type": "busenazelik-anomaly-panel"
+    }
+  ],
+  "preload": false,
+  "refresh": "",
+  "schemaVersion": 42,
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h",
+      "2h",
+      "1d"
+    ]
+  },
+  "timezone": "browser",
+  "title": "Anomaly Live Demo",
+  "version": 10,
+  "uid": "ad974gs",
+  "id": 139343098503168
+}
