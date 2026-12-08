@@ -137,3 +137,25 @@ export function evaluate(flags: boolean[], truth: boolean[], start = 0): EvalRes
   }
   return withRates(tp, fp, fn);
 }
+
+
+/** Thresholds tried by the threshold sweep (in σ). */
+export const SWEEP_KS = [2, 2.5, 3, 3.5, 4, 4.5, 5, 6, 7, 8, 10, 12];
+
+/**
+ * Threshold sweep: evaluates the scores at several thresholds and returns the one
+ * with the best F1. Lets us compare detectors independently of a single threshold.
+ */
+export function bestThreshold(scores: number[], truth: boolean[], ks: number[] = SWEEP_KS): { k: number; result: EvalResult } {
+  let best = { k: ks[0], result: withRates(0, 0, 0) };
+  for (const k of ks) {
+    const result = evaluate(
+      scores.map((s) => s > k),
+      truth
+    );
+    if (result.f1 > best.result.f1) {
+      best = { k, result };
+    }
+  }
+  return best;
+}

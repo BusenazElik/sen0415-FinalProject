@@ -17,6 +17,7 @@ export interface SimpleOptions {
   aiEnabled: boolean;
   aiMethod: AiMethod;
   aiSensitivity: number;
+  zSensitivity: number;
   aiWindow: number;
   aiEpochs: number;
   aiRobust: boolean;

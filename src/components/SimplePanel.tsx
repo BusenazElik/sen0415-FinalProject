@@ -12,7 +12,7 @@ import { PanelDataErrorView } from '@grafana/runtime';
 import { extractSeries, nearestIndex, Point } from '../utils/series';
 import { niceTicks, timeTicks } from '../utils/ticks';
 import { useAnomalyDetection, SeriesDetection } from '../ai/useAnomalyDetection';
-import { countFlags, evaluate, EvalResult, jaccard, withRates } from '../ai/detectors';
+import { bestThreshold, countFlags, evaluate, EvalResult, jaccard, withRates } from '../ai/detectors';
 
 interface Props extends PanelProps<SimpleOptions> {}
 
@@ -242,6 +242,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     windowSize: options.aiWindow,
     epochs: options.aiEpochs,
     k: options.aiSensitivity,
+    kz: options.zSensitivity,
     retrainToken,
     robust: options.aiRobust,
   });
@@ -333,7 +334,7 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     }
   }
 
-  // ---- Evaluation against ground truth (only if the data has a truth field)
+    // ---- Evaluation against ground truth (only if the data has a truth field)
   let evalText = '';
   if (options.aiEnabled && anyTruth && !training.active && !waiting) {
     const aiSum: Counts = { tp: 0, fp: 0, fn: 0 };
@@ -343,6 +344,11 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       acc.fp += e.fp;
       acc.fn += e.fn;
     };
+    // Scores and labels of all series, for the threshold sweep
+    const aiScores: number[] = [];
+    const aiTruth: boolean[] = [];
+    const zScores: number[] = [];
+    const zTruth: boolean[] = [];
     let trueSpikes = 0;
     let hasAi = false;
     let hasZ = false;
@@ -351,14 +357,19 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
       if (!s.truth || !det) {
         continue;
       }
-      trueSpikes += countFlags(s.truth.slice(options.aiWindow));
+      const start = options.aiWindow;
+      trueSpikes += countFlags(s.truth.slice(start));
       if (det.ai) {
         hasAi = true;
-        add(aiSum, evaluate(det.ai.flags, s.truth, options.aiWindow));
+        add(aiSum, evaluate(det.ai.flags, s.truth, start));
+        aiScores.push(...det.ai.scores.slice(start));
+        aiTruth.push(...s.truth.slice(start));
       }
       if (det.z) {
         hasZ = true;
-        add(zSum, evaluate(det.z.flags, s.truth, options.aiWindow));
+        add(zSum, evaluate(det.z.flags, s.truth, start));
+        zScores.push(...det.z.scores.slice(start));
+        zTruth.push(...s.truth.slice(start));
       }
     }
     const parts = [`${trueSpikes} true spikes`];
@@ -368,7 +379,17 @@ export const SimplePanel: React.FC<Props> = ({ options, data, width, height, fie
     if (hasZ) {
       parts.push(formatEval('z', zSum));
     }
-    evalText = parts.join(' · ');
+    // Threshold sweep: best F1 of each detector over several thresholds
+    const best: string[] = [];
+    if (hasAi) {
+      const b = bestThreshold(aiScores, aiTruth);
+      best.push(`AI F1 ${b.result.f1.toFixed(2)} @${b.k}σ`);
+    }
+    if (hasZ) {
+      const b = bestThreshold(zScores, zTruth);
+      best.push(`z F1 ${b.result.f1.toFixed(2)} @${b.k}σ`);
+    }
+    evalText = `${parts.join(' · ')} | best: ${best.join(', ')}`;
   }
 
   // ---- Scales -------------------------------------------------------------

@@ -91,14 +91,24 @@ export const plugin = new PanelPlugin<SimpleOptions>(SimplePanel).setPanelOption
       },
       showIf: (o) => o.aiEnabled,
     })
-    .addSliderInput({
+        .addSliderInput({
       path: 'aiSensitivity',
-      name: 'Anomaly threshold (σ)',
-      description: 'A point is flagged when its score is above this many standard deviations. Lower = more anomalies.',
+      name: 'AI threshold (σ)',
+      description:
+        'A point is flagged when its AI score is above this value. Lower = more anomalies. The threshold sweep (best F1) helps to choose it.',
       category: AI_CATEGORY,
-      defaultValue: 3,
-      settings: { min: 1.5, max: 8, step: 0.5 },
-      showIf: (o) => o.aiEnabled,
+      defaultValue: 6,
+      settings: { min: 1.5, max: 12, step: 0.5 },
+      showIf: (o) => o.aiEnabled && o.aiMethod !== 'zscore',
+    })
+    .addSliderInput({
+      path: 'zSensitivity',
+      name: 'z-score threshold (σ)',
+      description: 'A point is flagged when its z-score is above this value.',
+      category: AI_CATEGORY,
+      defaultValue: 4,
+      settings: { min: 1.5, max: 12, step: 0.5 },
+      showIf: (o) => o.aiEnabled && o.aiMethod !== 'ai',
     })
     .addSliderInput({
       path: 'aiWindow',

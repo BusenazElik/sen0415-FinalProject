@@ -35,12 +35,13 @@ interface Params {
   method: AiMethod;
   windowSize: number;
   epochs: number;
-  k: number;
+  k: number; // AI threshold
+  kz: number; // z-score threshold
   retrainToken: number;
   robust: boolean;
 }
 
-export function useAnomalyDetection({ series, enabled, method, windowSize, epochs, k, retrainToken, robust }: Params) {
+export function useAnomalyDetection({ series, enabled, method, windowSize, epochs, k, kz, retrainToken, robust }: Params) {
   // Refs are only touched inside effects (never during render)
   const modelStore = useRef(new Map<string, ForecastModel>());
   const latestSeries = useRef(series);
@@ -52,7 +53,7 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
   const useAi = enabled && method !== 'zscore';
   const targets = series.slice(0, MAX_AI_SERIES);
   const namesKey = targets.map((s) => s.name).join('|');
-  const need = windowSize + 20;
+  const need = windowSize + 30;
   const have = targets.length > 0 ? Math.min(...targets.map((s) => s.points.length)) : 0;
   const enoughData = targets.length > 0 && have >= need;
 
@@ -131,7 +132,7 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
       const values = s.points.map((p) => p.v);
       const det: SeriesDetection = {};
       if (method !== 'ai') {
-        det.z = rollingZScore(values, windowSize, k);
+        det.z = rollingZScore(values, windowSize, kz);
       }
       const fm = models.get(s.name);
       if (method !== 'zscore' && fm && fm.windowSize === windowSize && fm.robust === robust) {
@@ -140,7 +141,7 @@ export function useAnomalyDetection({ series, enabled, method, windowSize, epoch
       out[s.name] = det;
     }
     return out;
-  }, [series, enabled, method, windowSize, k, models, robust]);
+  }, [series, enabled, method, windowSize, k, kz, models, robust]);
 
   const waiting = useAi && !enoughData ? { have, need } : null;
   return { detections, training, waiting };

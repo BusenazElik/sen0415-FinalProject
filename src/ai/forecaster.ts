@@ -9,6 +9,7 @@
  * v1: raw input windows, MSE loss.
  * v2 (robust): Hampel-cleaned input windows + Huber loss. This removes the
  *     "echo" false positives that appear after every spike in v1.
+ * v3: threshold calibrated on held-out (most recent 20%) windows, not on training data.
  */
 import * as tf from '@tensorflow/tfjs';
 import { DetectionResult, hampel, robustStats } from './detectors';
@@ -91,8 +92,15 @@ export async function trainForecaster(
 
   const scale = diffScale(values);
   const { xs, ys } = buildWindows(values, prepareInputs(values, robust), windowSize, scale);
-  if (xs.length < 20) {
-    throw new Error(`need at least ${windowSize + 20} points to train`);
+
+  // v3: time-ordered split. The model is trained on the first 80% of the windows and the
+  // anomaly threshold is calibrated on the last 20%, which the model has never seen.
+  // Calibrating on the training data itself underestimates the error (overfitting) and
+  // produces many false alarms on new data.
+  const nCal = Math.max(10, Math.floor(xs.length * 0.2));
+  const nTrain = xs.length - nCal;
+  if (nTrain < 20) {
+    throw new Error(`need at least ${windowSize + 30} points to train`);
   }
 
   const model = tf.sequential();
@@ -102,8 +110,8 @@ export async function trainForecaster(
   const huber = (yTrue: tf.Tensor, yPred: tf.Tensor) => tf.losses.huberLoss(yTrue, yPred);
   model.compile({ optimizer: tf.train.adam(0.01), loss: robust ? huber : 'meanSquaredError' });
 
-  const xT = tf.tensor2d(xs);
-  const yT = tf.tensor2d(ys, [ys.length, 1]);
+  const xT = tf.tensor2d(xs.slice(0, nTrain));
+  const yT = tf.tensor2d(ys.slice(0, nTrain), [nTrain, 1]);
   let finalLoss = NaN;
   try {
     await model.fit(xT, yT, {
@@ -123,7 +131,13 @@ export async function trainForecaster(
     yT.dispose();
   }
 
-  const { center, spread } = robustStats(predictResiduals(model, values, windowSize, scale, robust));
+  // Calibrate the residual distribution on the held-out windows
+  const out = tf.tidy(() => (model.predict(tf.tensor2d(xs.slice(nTrain))) as tf.Tensor).flatten());
+  const preds = Array.from(out.dataSync());
+  out.dispose();
+  const calibration = ys.slice(nTrain).map((y, i) => Math.abs(preds[i] - y));
+  const { center, spread } = robustStats(calibration);
+
   return { model, windowSize, robust, scale, residualCenter: center, residualSpread: spread, finalLoss };
 }
 
