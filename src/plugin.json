@@ -4,16 +4,20 @@
   "name": "Anomaly-Panel",
   "id": "busenazelik-anomaly-panel",
   "info": {
-    "keywords": ["panel"],
-    "description": "",
+    "keywords": ["panel", "anomaly detection", "tensorflow.js", "machine learning", "time series", "live"],
+    "description": "Time series panel with in-browser AI anomaly detection (TensorFlow.js), live data support and automatic evaluation. SEN0415 final project by Busenaz Elik (2100005914).",
     "author": {
-      "name": "Busenazelik"
+      "name": "Busenaz Elik (2100005914)",
+      "url": "https://github.com/BusenazElik"
     },
     "logos": {
       "small": "img/logo.svg",
       "large": "img/logo.svg"
     },
-    "links": [],
+    "links": [
+      { "name": "GitHub repository", "url": "https://github.com/BusenazElik/sen0415-FinalProject" },
+      { "name": "Demo video", "url": "https://youtu.be/zAiWbuCASwQ" }
+    ],
     "screenshots": [],
     "version": "%VERSION%",
     "updated": "%TODAY%"

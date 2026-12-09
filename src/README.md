@@ -1,53 +1,25 @@
-<!-- This README file is going to be the one displayed on the Grafana.com website for your plugin. Uncomment and replace the content here before publishing.
-
-Remove any remaining comments before publishing as these may be displayed on Grafana.com -->
-
 # Anomaly-Panel
 
-<!-- To help maximize the impact of your README and improve usability for users, we propose the following loose structure:
+Time series panel for Grafana with **in-browser AI anomaly detection**.
 
-**BEFORE YOU BEGIN**
-- Ensure all links are absolute URLs so that they will work when the README is displayed within Grafana and Grafana.com
-- Write for the people using your plugin, not for developers working on it. Development and contribution instructions belong in a separate CONTRIBUTING.md file
-- Be inspired ✨
-  - [grafana-polystat-panel](https://github.com/grafana/grafana-polystat-panel)
-  - [volkovlabs-variable-panel](https://github.com/volkovlabs/volkovlabs-variable-panel)
+Developed by **Busenaz Elik (2100005914)** – SEN0415 Advanced Web Programming, Final Project, Fall 2026.
 
-**ADD SOME BADGES**
+## Features
 
-Badges convey useful information at a glance for users whether in the Catalog or viewing the source code. You can use the generator on [Shields.io](https://shields.io/badges/dynamic-json-badge) together with the Grafana.com API
-to create dynamic badges that update automatically when you publish a new version to the marketplace.
+- Draws time series from any Grafana query (line / points / area), with tooltip, clickable legend and threshold line.
+- Trains a small neural network with TensorFlow.js directly in the browser on the panel's own data and marks anomalies; compares it with a rolling z-score baseline.
+- Works with live data streamed over WebSocket (Grafana Live).
+- If the data contains a 0/1 ground truth field (default name `spike`), shows precision, recall and F1 of both detectors and the best threshold of each.
 
-- For the URL parameter use `https://grafana.com/api/plugins/your-plugin-id`.
-- Example queries:
-  - Downloads: `$.downloads`
-  - Catalog Version: `$.version`
-  - Grafana Dependency: `$.grafanaDependency`
-  - Signature Type: `$.versionSignatureType`
-- Optionally, for the logo parameter use `grafana`.
+## Usage
 
-Full example: ![Dynamic JSON Badge](https://img.shields.io/badge/dynamic/json?logo=grafana&query=$.version&url=https://grafana.com/api/plugins/grafana-polystat-panel&label=Marketplace&prefix=v&color=F47A20)
+1. Add a visualization and choose **Anomaly-Panel**.
+2. Select a query that returns time series (for example TestData *Random Walk*, or *-- Grafana --* → *Live Measurements*).
+3. Adjust the options in the **Display**, **Threshold** and **AI anomaly detection** sections.
 
-Consider other [badges](https://shields.io/badges) as you feel appropriate for your project.
+Markers: red ring = AI anomaly, orange diamond = z-score anomaly, grey triangle = true (injected) spike.
 
-## Overview / Introduction
-Provide one or more paragraphs as an introduction to your plugin to help users understand why they should use it.
+## Links
 
-Consider including screenshots:
-- in [plugin.json](https://grafana.com/developers/plugin-tools/reference/plugin-json#info) include them as relative links.
-- in the README ensure they are absolute URLs.
-
-## Requirements
-List any requirements or dependencies they may need to run the plugin.
-
-## Getting Started
-Provide a quick start on how to configure and use the plugin.
-
-## Documentation
-If your project has dedicated documentation available for users, provide links here. For help in following Grafana's style recommendations for technical documentation, refer to our [Writer's Toolkit](https://grafana.com/docs/writers-toolkit/).
-
-## Contributing
-Do you want folks to contribute to the plugin or provide feedback through specific means? If so, link to your issue tracker and to a CONTRIBUTING.md file in your repository.
-
-Don't include installation, build, or development setup instructions in this README. Put them in CONTRIBUTING.md instead. Plugin submissions whose README contains these instructions are rejected.
--->
+- Source code and full documentation: https://github.com/BusenazElik/sen0415-FinalProject
+- Demo video: https://youtu.be/zAiWbuCASwQ

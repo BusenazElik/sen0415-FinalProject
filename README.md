@@ -12,7 +12,7 @@ accuracy (precision / recall / F1) against ground truth.
 
 ![Validation experiment: AI v3 vs v1 vs z-score on live data](docs/img/screenshot-validation.png)
 
-- **Demo video (YouTube):** https://youtu.be/zAiWbuCASwQ
+- Demo video: https://youtu.be/zAiWbuCASwQ
 - Plugin ID: `busenazelik-anomaly-panel`
 
 ---
@@ -343,7 +343,7 @@ docs/img/                       screenshots
 | Documentation | This README | 1 |
 | Good code | TypeScript, separated pure logic, React hooks rules, lazy loading, CI | up to 3 |
 | Test | 29 unit tests + 6 e2e tests, run in CI | 1 |
-| YouTube | Demo video: https://youtu.be/zAiWbuCASwQ | 1 |
+| YouTube | Demo video – link above | 1 |
 | VBB | Original idea (model trained on the dashboard's own data, in the browser), research method (baseline, ablation, ground truth, held-out validation), iterative working style visible in the commit history | – |
 
 ---
